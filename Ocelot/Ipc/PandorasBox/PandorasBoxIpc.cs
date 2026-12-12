@@ -17,7 +17,7 @@ public sealed class PandorasBoxIpc(IDalamudPluginInterface plugin) : IPandorasBo
         {
             try
             {
-                return getFeatureEnabledInternal.HasFunction && setFeatureEnabledInternal.HasFunction;
+                return getFeatureEnabledInternal.HasFunction && setFeatureEnabledInternal.HasAction;
             }
             catch
             {

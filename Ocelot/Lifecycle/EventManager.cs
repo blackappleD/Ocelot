@@ -21,7 +21,7 @@ public class EventManager(IEnumerable<IEventHost> hosts, ILogger<EventManager> l
 
     public void Stop()
     {
-        hosts.Reverse();
+        // StopHost must run last, after the overlay is gone, or unloading can crash the game.
         foreach (var host in hosts)
         {
             host.Stop();

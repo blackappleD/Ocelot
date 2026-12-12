@@ -10,5 +10,8 @@
   "no": "Non",
   "state": "État",
   "substate": "Sous-état",
-  "search_settings": "Rechercher un réglage..."
+  "search_settings": "Rechercher un réglage...",
+  "no_settings_found": "Aucun réglage trouvé",
+  "collapse_menu": "Réduire le menu",
+  "expand_menu": "Agrandir le menu"
 }

@@ -25,13 +25,15 @@ public sealed class RetryChainMiddleware(ILogger logger) : IChainMiddleware
 
             try
             {
-                logger.Debug("Chain attempt {Attempt} starting (RunId={RunId})", attempt, context.RunId);
+                if (attempt > 1)
+                {
+                    logger.Debug("Chain attempt {Attempt} starting (RunId={RunId})", attempt, context.RunId);
+                }
 
                 var result = await next();
 
                 if (result.IsSuccess)
                 {
-                    logger.Debug("Chain attempt {Attempt} succeeded (RunId={RunId})", attempt, context.RunId);
                     return result;
                 }
 

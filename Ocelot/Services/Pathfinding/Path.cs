@@ -8,22 +8,9 @@ public class Path
 
     private readonly PathfinderConfig Config;
 
-    public Path(IEnumerable<Vector3> path, PathfinderConfig config, IPathfinder pathfinder)
+    public Path(IEnumerable<Vector3> path, PathfinderConfig config)
     {
-        var nodes = new List<Vector3>();
-        if (config.ShouldSnapToFloor)
-        {
-            foreach (var node in path)
-            {
-                nodes.Add(pathfinder.SnapToMesh(node, config.FloorSnapExtents));
-            }
-        }
-        else
-        {
-            nodes.AddRange(path);
-        }
-
-        Nodes = nodes;
+        Nodes = path.ToList();
         Config = config with { ShouldSnapToFloor = false };
     }
 
@@ -51,8 +38,8 @@ public class Path
         }
     }
 
-    public static Path Blank(IPathfinder pathfinder)
+    public static Path Blank()
     {
-        return new Path([], new PathfinderConfig(Vector3.NaN), pathfinder);
+        return new Path([], new PathfinderConfig(Vector3.NaN));
     }
 }

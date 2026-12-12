@@ -10,5 +10,8 @@
   "no": "Nein",
   "state": "Zustand",
   "substate": "Unterzustand",
-  "search_settings": "Einstellungen durchsuchen..."
+  "search_settings": "Einstellungen durchsuchen...",
+  "no_settings_found": "Keine Einstellungen gefunden",
+  "collapse_menu": "Menü einklappen",
+  "expand_menu": "Menü ausklappen"
 }

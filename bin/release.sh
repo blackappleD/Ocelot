@@ -58,7 +58,7 @@ latest_nuget_version() {
     return
   fi
 
-  # use last element of versions array (supports older jq via "last")
+  # Older jq versions have no shorter way to get the last element.
   local ver
   ver=$(
     printf '%s\n' "$json" \
@@ -103,7 +103,6 @@ bump_version() {
   echo "$major.$minor.$patch"
 }
 
-# Parse args
 declare -A TARGETS   # module -> version (may be empty, meaning "compute from NuGet")
 
 while [[ $# -gt 0 ]]; do
@@ -127,7 +126,6 @@ while [[ $# -gt 0 ]]; do
         usage
       fi
 
-      # Look ahead: if next arg exists and is not another flag, treat it as explicit version
       if [[ $# -ge 2 && ! "$2" =~ ^-- ]]; then
         TARGETS["$mod"]="$2"
         shift 2
@@ -144,7 +142,6 @@ done
 
 [[ ${#TARGETS[@]} -eq 0 ]] && usage
 
-# If any module needs computed version, require a bump type
 for mod in "${!TARGETS[@]}"; do
   if [[ -z "${TARGETS[$mod]}" && -z "$BUMP_TYPE" ]]; then
     echo "❌ No version provided for '$mod' and no --major/--minor/--patch specified."
@@ -169,7 +166,6 @@ for mod in "${!TARGETS[@]}"; do
     pkgid=$(basename "$csproj" .csproj)
   fi
 
-  # Compute version from NuGet + bump if needed
   if [[ -z "$version" ]]; then
     current=$(latest_nuget_version "$pkgid")
     if [[ -z "$current" ]]; then

@@ -13,7 +13,7 @@ public class PluginStatus(IDalamudPluginInterface plugin) : IPluginStatus
 {
     public bool IsLoaded(string internalName)
     {
-        // InstalledPlugins can list unloaded copies of the same InternalName; require IsLoaded.
+        // The list can also hold unloaded copies of the same plugin.
         return plugin.InstalledPlugins.Any(p => p.InternalName == internalName && p.IsLoaded);
     }
 

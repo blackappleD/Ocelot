@@ -14,7 +14,7 @@ public static class ChainContextThreadExtensions
         }
     }
 
-    // Task.Delay resumes on the thread pool; a run that started on the framework thread must keep game calls there.
+    // Task.Delay continues on another thread; game calls must stay on the game thread.
     public static Task<T> RunOnStartThread<T>(this IChainContext context, Func<Task<T>> func)
     {
         if (context.GetData<bool>(StartedOnMainThreadKey)

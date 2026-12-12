@@ -10,5 +10,8 @@
   "no": "いいえ",
   "state": "状態",
   "substate": "詳細",
-  "search_settings": "設定を検索..."
+  "search_settings": "設定を検索...",
+  "no_settings_found": "設定が見つかりません",
+  "collapse_menu": "メニューを折りたたむ",
+  "expand_menu": "メニューを広げる"
 }

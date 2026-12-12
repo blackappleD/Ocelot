@@ -36,7 +36,8 @@ public class EnumSelectRenderer<TEnum, TDisplay, TFilter>(TDisplay display, TFil
 
         if (cache == null
             || cache.Keys.Length != values.Count
-            || !cache.Keys.SequenceEqual(values))
+            || !cache.Keys.SequenceEqual(values)
+            || !cache.Labels.SequenceEqual(labels))
         {
             cache = new CachedList(labels.ToArray(), values.ToArray());
         }
@@ -50,10 +51,6 @@ public class EnumSelectRenderer<TEnum, TDisplay, TFilter>(TDisplay display, TFil
         var value = (TEnum)(prop.GetValue(target) ?? 0);
 
         var index = Array.IndexOf(cache.Keys, value);
-        if (index < 0)
-        {
-            index = 0;
-        }
 
         var label = prop.Label(owner, translator);
 

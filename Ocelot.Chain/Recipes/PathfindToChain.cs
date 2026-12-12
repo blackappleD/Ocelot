@@ -53,7 +53,7 @@ public class
             }, "Distance Check")
             .Then(_ =>
             {
-                // Path.Stop does not cancel SimpleMove's pending pathfind task.
+                // Path.Stop doesn't cancel a path that is still being planned.
                 pathfinder.Stop();
                 vnav.Stop();
                 return StepResult.Success();
@@ -122,7 +122,7 @@ public class
             {
                 if (!IsAtDestination(pathfinderConfig))
                 {
-                    // Stop() always reports Idle, so check first or a shortfall looks like a cancel.
+                    // Check before Stop(): afterwards it always looks idle.
                     bool stoppedEarly = HasStoppedMoving();
                     pathfinder.Stop();
                     vnav.Stop();

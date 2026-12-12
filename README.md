@@ -23,7 +23,7 @@ using Ocelot;
 
 namespace MyAwesomePlugin;
 
-public sealed class Plugin(IDalamudPluginInterface plugin, IPluginLog logger) : OcelotPlugin(plugin, logger)
+public sealed class Plugin(IDalamudPluginInterface plugin, IPluginLog logger) : OcelotPlugin(plugin)
 ...
 ```
 

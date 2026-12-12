@@ -1,8 +1,8 @@
 using System.Numerics;
 using Dalamud.Bindings.ImGui;
 using Dalamud.Interface;
+using Dalamud.Interface.Utility;
 using Dalamud.Interface.Windowing;
-using Microsoft.Extensions.DependencyInjection;
 using Ocelot.Services.Translation;
 using Ocelot.Services.Translation.Extensions;
 using Ocelot.Services.WindowManager;
@@ -15,7 +15,21 @@ public sealed class MainWindow : OcelotWindow, IMainWindow, IDisposable
 
     private readonly ITranslator translator;
 
-    private readonly IConfigWindow configWindow;
+    private static readonly Vector2 DefaultSize = new(540, 680);
+
+    private static readonly WindowSizeConstraints FullConstraints = new()
+    {
+        MinimumSize = new Vector2(510, 320),
+        MaximumSize = new Vector2(float.MaxValue, float.MaxValue),
+    };
+
+    private Vector2 fullSize = DefaultSize;
+
+    private float minimizedHeight;
+
+    private bool minimized;
+
+    private bool restoring;
 
     public MainWindow(
         IMainRenderer renderer,
@@ -26,15 +40,10 @@ public sealed class MainWindow : OcelotWindow, IMainWindow, IDisposable
     {
         this.renderer = renderer;
         this.translator = translator;
-        this.configWindow = configWindow;
 
-        Size = new Vector2(540, 680);
+        Size = DefaultSize;
         SizeCondition = ImGuiCond.FirstUseEver;
-        SizeConstraints = new WindowSizeConstraints
-        {
-            MinimumSize = new Vector2(400, 320),
-            MaximumSize = new Vector2(float.MaxValue, float.MaxValue),
-        };
+        SizeConstraints = FullConstraints;
 
         TitleBarButtons.Add(new TitleBarButton
         {
@@ -67,9 +76,30 @@ public sealed class MainWindow : OcelotWindow, IMainWindow, IDisposable
         translator.TranslationsChanged += UpdateWindowTitle;
     }
 
+    public override void PreDraw()
+    {
+        base.PreDraw();
+
+        restoring = minimized && !renderer.Minimized;
+        minimized = renderer.Minimized;
+        Flags = minimized ? ImGuiWindowFlags.NoResize | ImGuiWindowFlags.NoScrollbar : ImGuiWindowFlags.None;
+        SizeConstraints = minimized ? null : FullConstraints;
+        SizeCondition = minimized || restoring ? ImGuiCond.Always : ImGuiCond.FirstUseEver;
+        Size = minimized ? fullSize with { Y = minimizedHeight } : restoring ? fullSize : DefaultSize;
+    }
+
     protected override void Render()
     {
+        float scale = ImGuiHelpers.GlobalScale;
+        if (!minimized && !restoring)
+        {
+            fullSize = ImGui.GetWindowSize() / scale;
+        }
+
         renderer.Render();
+
+        ImGuiStylePtr style = ImGui.GetStyle();
+        minimizedHeight = (ImGui.GetCursorPosY() - style.ItemSpacing.Y + style.WindowPadding.Y) / scale;
     }
 
     private void UpdateWindowTitle()

@@ -29,10 +29,10 @@ public class ContextualTranslator<TScope> : ITranslator<TScope>
         get => inner.Scope;
     }
 
+    // Return a new translator; changing the shared one changes it for everyone.
     public ITranslator WithScope(string scope)
     {
-        inner = inner.WithScope(scope);
-        return this;
+        return inner.WithScope(scope);
     }
 
     public string T(string key)

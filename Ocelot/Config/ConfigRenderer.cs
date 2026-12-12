@@ -1,7 +1,10 @@
-using System.Numerics;
 using System.Reflection;
 using Dalamud.Bindings.ImGui;
+using Dalamud.Interface;
+using Dalamud.Interface.Textures.TextureWraps;
 using Dalamud.Interface.Utility.Raii;
+using Dalamud.Plugin;
+using Dalamud.Plugin.Services;
 using Microsoft.Extensions.DependencyInjection;
 using Ocelot.Config.Fields;
 using Ocelot.Config.Renderers;
@@ -15,318 +18,361 @@ namespace Ocelot.Config;
 
 public class ConfigRenderer : IConfigRenderer
 {
+    private sealed record Page(IAutoConfig Config, ConfigGroupAttribute? Group)
+    {
+        public string Id => Config.GetType().Name;
+    }
+
+    private sealed record Card(string? Section, List<(PropertyInfo Prop, UIFieldAttribute Attr)> Fields);
+
     private readonly ITranslator translator;
 
     private readonly IServiceProvider services;
 
     private readonly IConfigSaver saver;
 
-    private readonly IAutoConfig[] configs;
+    private readonly ITextureProvider textures;
 
-    private IAutoConfig? current;
+    private readonly IDalamudPluginInterface plugin;
 
-    private string search = string.Empty;
+    private readonly string? logoPath;
 
-    private readonly List<IAutoConfig> ungrouped = [];
+    private readonly List<Page> pages;
 
-    private readonly Dictionary<string, List<IAutoConfig>> grouped = [];
+    private readonly OcelotWidgets.MenuState menu = new();
 
-    public ConfigRenderer(IEnumerable<IAutoConfig> registered, IServiceProvider services, IConfigSaver saver, ITranslator translator)
+    private readonly Dictionary<Type, (object Renderer, MethodInfo Render)> renderers = [];
+
+    private readonly Dictionary<Type, List<Card>> cardsByType = [];
+
+    private string current = string.Empty;
+
+    private string matchedFor = string.Empty;
+
+    private Dictionary<string, (int Hits, HashSet<int>? Cards)>? matches;
+
+    private bool pendingSave;
+
+    public ConfigRenderer(
+        IEnumerable<IAutoConfig> registered,
+        IServiceProvider services,
+        IConfigSaver saver,
+        ITranslator translator,
+        ITextureProvider textures,
+        IDalamudPluginInterface plugin)
     {
-        configs = registered.ToArray();
         this.services = services;
         this.saver = saver;
         this.translator = translator;
+        this.textures = textures;
+        this.plugin = plugin;
 
-        foreach (var config in configs)
-        {
-            if (config is null || config.GetType().GetCustomAttribute<ConfigHiddenAttribute>() != null)
-            {
-                continue;
-            }
+        string logo = Path.Combine(plugin.AssemblyLocation.DirectoryName ?? ".", "icon.png");
+        logoPath = File.Exists(logo) ? logo : null;
 
-            var attr = config.GetType().GetCustomAttribute<ConfigGroupAttribute>();
-            if (attr == null)
-            {
-                ungrouped.Add(config);
-                continue;
-            }
-
-            var key = attr.Key;
-            if (!grouped.ContainsKey(key))
-            {
-                grouped.Add(key, []);
-            }
-
-            grouped[key].Add(config);
-        }
-
-        foreach (var kvp in grouped)
-        {
-            kvp.Value.Sort((a, b) =>
-            {
-                var aOrder = a.GetType().GetCustomAttribute<ConfigGroupAttribute>()?.Order ?? 0;
-                var bOrder = b.GetType().GetCustomAttribute<ConfigGroupAttribute>()?.Order ?? 0;
-                var cmp = aOrder.CompareTo(bOrder);
-
-                return cmp != 0 ? cmp : string.Compare(a.GetType().Name, b.GetType().Name, StringComparison.Ordinal);
-            });
-        }
-
-        current = configs.FirstOrDefault(c =>
-            c is not null && c.GetType().GetCustomAttribute<ConfigHiddenAttribute>() == null);
+        pages = registered
+            .Where(c => c is not null && c.GetType().GetCustomAttribute<ConfigHiddenAttribute>() == null)
+            .Select(c => new Page(c, c.GetType().GetCustomAttribute<ConfigGroupAttribute>()))
+            .OrderBy(p => p.Group != null)
+            .ThenBy(p => p.Group?.GroupOrder)
+            .ThenBy(p => p.Group?.Key, StringComparer.Ordinal)
+            .ThenBy(p => p.Group?.Order)
+            .ThenBy(p => p.Id, StringComparer.Ordinal)
+            .ToList();
+        current = pages.FirstOrDefault()?.Id ?? string.Empty;
     }
 
-    private object GetRenderer(UIFieldAttribute attr)
+    private (object Renderer, MethodInfo Render) GetRenderer(UIFieldAttribute attr)
     {
-        var serviceType = typeof(IFieldRenderer<>).MakeGenericType(attr.GetType());
-        var service = services.GetService(serviceType);
-        if (service is not null)
+        var attrType = attr.GetType();
+        if (renderers.TryGetValue(attrType, out var cached))
         {
-            return service;
+            return cached;
         }
 
-        return ActivatorUtilities.CreateInstance(services, attr.RendererType);
-    }
-
-    private bool InvokeRenderer(object renderer, object target, PropertyInfo prop, UIFieldAttribute attr, Type owner)
-    {
+        var serviceType = typeof(IFieldRenderer<>).MakeGenericType(attrType);
+        var renderer = services.GetService(serviceType) ?? ActivatorUtilities.CreateInstance(services, attr.RendererType);
         var type = renderer.GetType().GetInterfaces().First(i => i.IsGenericType && i.GetGenericTypeDefinition() == typeof(IFieldRenderer<>));
+        cached = (renderer, type.GetMethod("Render")!);
+        renderers[attrType] = cached;
+        return cached;
+    }
 
-        var method = type.GetMethod("Render")!;
-        return (bool)method.Invoke(renderer, [target, prop, attr, owner, translator])!;
+    private List<Card> GetCards(Type type)
+    {
+        if (cardsByType.TryGetValue(type, out var cards))
+        {
+            return cards;
+        }
+
+        cards = [];
+        var fields = type.GetProperties(BindingFlags.Instance | BindingFlags.Public)
+            .Select(prop => (Prop: prop, Attr: prop.GetCustomAttributes().OfType<UIFieldAttribute>().SingleOrDefault()))
+            .Where(x => x.Attr is not null)
+            .OrderBy(x => x.Attr!.Order)
+            .ThenBy(x => x.Prop.Name, StringComparer.Ordinal);
+
+        foreach (var (prop, attr) in fields)
+        {
+            if (cards.Count == 0 || (!string.IsNullOrEmpty(attr!.Section) && attr.Section != cards[^1].Section))
+            {
+                cards.Add(new Card(attr!.Section, []));
+            }
+
+            cards[^1].Fields.Add((prop, attr!));
+        }
+
+        cardsByType[type] = cards;
+        return cards;
     }
 
     public void SelectGroup(string groupKey)
     {
-        if (grouped.TryGetValue(groupKey, out var gConfigs) && gConfigs.Count > 0)
+        var page = pages.FirstOrDefault(p => p.Group?.Key == groupKey)
+                   ?? pages.FirstOrDefault(p => Snake(p.Config.GetType()) == groupKey);
+        if (page != null)
         {
-            current = gConfigs[0];
-            search = string.Empty;
+            current = page.Id;
+            menu.Search = string.Empty;
+        }
+    }
+
+    public bool RenderField(IAutoConfig config, string propertyName)
+    {
+        var type = config.GetType();
+        var prop = type.GetProperty(propertyName, BindingFlags.Instance | BindingFlags.Public);
+        var attr = prop?.GetCustomAttributes().OfType<UIFieldAttribute>().SingleOrDefault();
+        if (prop == null || attr == null)
+        {
+            return false;
+        }
+
+        ImGui.PushID($"{type.Name}.{propertyName}");
+        var changed = DrawField(config, type, prop, attr);
+        ImGui.PopID();
+
+        pendingSave |= changed;
+        if (pendingSave && !ImGui.IsAnyItemActive())
+        {
+            pendingSave = false;
+            saver.Save();
+        }
+
+        return changed;
+    }
+
+    private bool DrawField(IAutoConfig config, Type type, PropertyInfo prop, UIFieldAttribute fieldAttr)
+    {
+        var requiresDisabled = false;
+        if (!string.IsNullOrEmpty(fieldAttr.Requires))
+        {
+            var required = type.GetProperty(fieldAttr.Requires, BindingFlags.Instance | BindingFlags.Public);
+            if (required?.PropertyType == typeof(bool) && required.GetValue(config) is false)
+            {
+                requiresDisabled = true;
+            }
+        }
+
+        if (!requiresDisabled && !string.IsNullOrEmpty(fieldAttr.DisabledWhen))
+        {
+            var blocker = type.GetProperty(fieldAttr.DisabledWhen, BindingFlags.Instance | BindingFlags.Public);
+            if (blocker?.PropertyType == typeof(bool) && blocker.GetValue(config) is true)
+            {
+                requiresDisabled = true;
+            }
+        }
+
+        using (ImRaii.Disabled(requiresDisabled))
+        {
+            var (renderer, render) = GetRenderer(fieldAttr);
+            return (bool)render.Invoke(renderer, [config, prop, fieldAttr, type, translator])!;
         }
     }
 
     public void Render()
     {
-        // Font-relative width — a fixed 300px clips labels at large UI scale.
-        var sidebarWidth = Math.Clamp(ImGui.GetFontSize() * 15f, 220f, 380f);
-
-        using (ImRaii.Child("##LeftPanel", new Vector2(sidebarWidth, 0), true))
-        {
-            ImGui.SetNextItemWidth(-1);
-            ImGui.InputTextWithHint(
-                "##config_search",
-                translator.Has("generic.search_settings") ? translator.T("generic.search_settings") : "Search settings...",
-                ref search,
-                64);
-            ImGui.Spacing();
-
-            foreach (var uConfig in ungrouped)
-            {
-                var selected = current == uConfig;
-                if (ImGui.Selectable(uConfig.Label(translator), selected))
-                {
-                    current = uConfig;
-                }
-            }
-
-            foreach (var (key, gConfigs) in grouped.OrderBy(kvp =>
-                         kvp.Value
-                             .Select(c => c.GetType().GetCustomAttribute<ConfigGroupAttribute>()?.GroupOrder ?? 0)
-                             .DefaultIfEmpty(0)
-                             .Min())
-                     .ThenBy(kvp => kvp.Key))
-            {
-                if (gConfigs.Count == 1)
-                {
-                    var only = gConfigs[0];
-                    var selected = current == only;
-                    if (ImGui.Selectable(only.Label(translator), selected))
-                    {
-                        current = only;
-                    }
-
-                    continue;
-                }
-
-                ImGui.Spacing();
-                ImGui.TextColored(OcelotUi.Header, translator.T($"config_group.{key}.label"));
-
-                ImGui.Indent(16);
-                foreach (var gConfig in gConfigs)
-                {
-                    var selected = current == gConfig;
-                    if (ImGui.Selectable(gConfig.Label(translator), selected))
-                    {
-                        current = gConfig;
-                    }
-                }
-
-                ImGui.Unindent(16);
-            }
-        }
-
-        ImGui.SameLine();
-
-        if (current == null)
+        if (pages.Count == 0)
         {
             ImGui.TextColored(Color.Red.ToRgba(), "Unable to render config");
             return;
         }
 
-        var dirty = false;
-        using (ImRaii.Child("##RightPanel", new Vector2(0, 0), true))
-        {
-            var filter = search.Trim();
-            if (filter.Length == 0)
-            {
-                dirty = RenderFields(current, null);
-            }
-            else
-            {
-                foreach (var config in configs)
-                {
-                    if (config is null || config.GetType().GetCustomAttribute<ConfigHiddenAttribute>() != null)
-                    {
-                        continue;
-                    }
+        UpdateMatches();
 
-                    ImGui.PushID(config.GetType().Name);
-                    dirty |= RenderFields(config, filter);
-                    ImGui.PopID();
-                }
+        var items = pages
+            .Select(p => new OcelotWidgets.MenuPage(Heading(p), p.Id, p.Config.Label(translator), p.Group?.Icon ?? FontAwesomeIcon.Cog))
+            .ToList();
+        var texts = new OcelotWidgets.MenuTexts(
+            plugin.InternalName,
+            translator.T("generic.search_settings"),
+            translator.T("generic.no_settings_found"),
+            translator.T("generic.collapse_menu"),
+            translator.T("generic.expand_menu"));
+        IDalamudTextureWrap? logo = logoPath == null ? null : textures.GetFromFile(logoPath).GetWrapOrDefault();
+
+        OcelotWidgets.SideMenu("config", items, ref current, menu, texts, logo, matches?.ToDictionary(m => m.Key, m => m.Value.Hits));
+        ImGui.SameLine();
+
+        var shown = pages.First(p => p.Id == current);
+        var version = $"v{plugin.Manifest.AssemblyVersion}";
+        using (var page = OcelotWidgets.Page("config", shown.Config.Label(translator), version))
+        {
+            if (page.Visible)
+            {
+                pendingSave |= RenderPage(shown);
             }
         }
 
-        if (dirty)
+        if (pendingSave && !ImGui.IsAnyItemActive())
         {
+            pendingSave = false;
             saver.Save();
         }
     }
 
-    private bool RenderFields(IAutoConfig config, string? filter)
+    public static Dictionary<string, (int Hits, HashSet<int>? Cards)> Match(
+        IEnumerable<(string Page, int? Card, string Text)> index,
+        string query)
     {
-        var dirty = false;
+        return index
+            .Where(x => x.Text.Contains(query, StringComparison.CurrentCultureIgnoreCase))
+            .GroupBy(x => x.Page)
+            .ToDictionary(
+                g => g.Key,
+                g => (g.Count(), g.Any(x => x.Card == null) ? null : g.Select(x => x.Card!.Value).ToHashSet()));
+    }
+
+    private void UpdateMatches()
+    {
+        var query = menu.Search.Trim();
+        if (query == matchedFor)
         {
-            var current = config;
-            var type = current.GetType();
+            return;
+        }
 
-            var props = type.GetProperties(BindingFlags.Instance | BindingFlags.Public)
-                .Select(prop => (prop, attr: prop.GetCustomAttributes().OfType<UIFieldAttribute>().SingleOrDefault()))
-                .Where(x => x.attr is not null)
-                .Where(x => filter == null || x.prop.Label(type, translator).Contains(filter, StringComparison.CurrentCultureIgnoreCase))
-                .OrderBy(x => x.attr!.Order)
-                .ThenBy(x => x.prop.Name, StringComparer.Ordinal)
-                .ToList();
+        matchedFor = query;
+        matches = query.Length == 0 ? null : Match(SearchIndex(), query);
+        if (matches is { Count: > 0 } && !matches.ContainsKey(current))
+        {
+            current = pages.First(p => matches.ContainsKey(p.Id)).Id;
+        }
+    }
 
-            if (filter != null)
+    private IEnumerable<(string Page, int? Card, string Text)> SearchIndex()
+    {
+        foreach (var page in pages)
+        {
+            yield return (page.Id, null, page.Config.Label(translator));
+
+            var type = page.Config.GetType();
+            var cards = GetCards(type);
+            for (var i = 0; i < cards.Count; i++)
             {
-                if (props.Count == 0)
+                if (SectionTitle(type, cards[i]) is { } title)
                 {
-                    return false;
+                    yield return (page.Id, i, title);
                 }
 
-                ImGui.TextColored(OcelotTheme.GoldBright, config.Label(translator));
-                ImGui.Separator();
+                foreach (var (prop, _) in cards[i].Fields)
+                {
+                    var tooltipKey = prop.GetFieldTooltipKey(type);
+                    var tooltip = translator.Has(tooltipKey) ? translator.T(tooltipKey) : string.Empty;
+                    yield return (page.Id, i, $"{prop.Label(type, translator)}\n{tooltip}");
+                }
             }
-            else
+        }
+    }
+
+    private bool RenderPage(Page page)
+    {
+        var type = page.Config.GetType();
+        var cards = GetCards(type);
+        var found = matches?.GetValueOrDefault(page.Id).Cards;
+
+        var descriptionKey = page.Config.GetTooltipKey();
+        if (found == null && translator.Has(descriptionKey))
+        {
+            OcelotWidgets.PageText(translator.T(descriptionKey));
+        }
+
+        // Long labels are cut off at ImGui's default control width.
+        var available = ImGui.GetContentRegionAvail().X;
+        var labelWidth = cards.SelectMany(c => c.Fields)
+            .Where(f => f.Attr is not CheckboxAttribute)
+            .Select(f => ImGui.CalcTextSize(f.Prop.Label(type, translator)).X + (f.Attr.Indent * 16f))
+            .DefaultIfEmpty(0f)
+            .Max();
+        var room = available - labelWidth - ImGui.GetStyle().ItemInnerSpacing.X - OcelotUi.HelpMarkerWidth;
+        ImGui.PushItemWidth(Math.Clamp(room, available * 0.3f, available * 0.5f));
+
+        var dirty = false;
+        for (var i = 0; i < cards.Count; i++)
+        {
+            if (found?.Contains(i) == false)
             {
-                var descKey = current.GetTooltipKey();
-                if (translator.Has(descKey))
-                {
-                    ImGui.PushStyleColor(ImGuiCol.Text, OcelotUi.Muted);
-                    ImGui.TextWrapped(translator.T(descKey));
-                    ImGui.PopStyleColor();
-                    ImGui.Spacing();
-                    ImGui.Separator();
-                    ImGui.Spacing();
-                }
-            }
-
-            var configSnake = type.Name.Replace("Config", "").ToSnakeCase();
-            string? lastSection = null;
-
-            foreach (var (prop, attr) in props)
-            {
-                ImGui.PushID(prop.Name);
-
-                var fieldAttr = attr!;
-                if (!string.IsNullOrEmpty(fieldAttr.Section) && fieldAttr.Section != lastSection)
-                {
-                    ImGui.Spacing();
-                    if (lastSection != null)
-                    {
-                        ImGui.Separator();
-                        ImGui.Spacing();
-                    }
-
-                    var sectionKey = $"config.{configSnake}.sections.{fieldAttr.Section}";
-
-                    ImGui.TextColored(OcelotUi.Header, translator.Has(sectionKey) ? translator.T(sectionKey) : fieldAttr.Section);
-
-                    ImGui.Spacing();
-                    lastSection = fieldAttr.Section;
-                }
-
-                var indentPx = fieldAttr.Indent > 0 ? fieldAttr.Indent * 16f : 0f;
-                if (indentPx > 0f)
-                {
-                    ImGui.Indent(indentPx);
-                }
-
-                var requiresDisabled = false;
-                if (!string.IsNullOrEmpty(fieldAttr.Requires))
-                {
-                    var required = type.GetProperty(fieldAttr.Requires, BindingFlags.Instance | BindingFlags.Public);
-                    if (required?.PropertyType == typeof(bool) && required.GetValue(current) is false)
-                    {
-                        requiresDisabled = true;
-                    }
-                }
-
-                if (!requiresDisabled && !string.IsNullOrEmpty(fieldAttr.DisabledWhen))
-                {
-                    var blocker = type.GetProperty(fieldAttr.DisabledWhen, BindingFlags.Instance | BindingFlags.Public);
-                    if (blocker?.PropertyType == typeof(bool) && blocker.GetValue(current) is true)
-                    {
-                        requiresDisabled = true;
-                    }
-                }
-
-                bool changed;
-                if (requiresDisabled)
-                {
-                    using (ImRaii.Disabled())
-                    {
-                        var renderer = GetRenderer(fieldAttr);
-                        changed = InvokeRenderer(renderer, current, prop, fieldAttr, type);
-                    }
-                }
-                else
-                {
-                    var renderer = GetRenderer(fieldAttr);
-                    changed = InvokeRenderer(renderer, current, prop, fieldAttr, type);
-                }
-
-                if (indentPx > 0f)
-                {
-                    ImGui.Unindent(indentPx);
-                }
-
-                if (changed)
-                {
-                    dirty = true;
-                }
-
-                ImGui.PopID();
+                continue;
             }
 
-            if (filter != null)
+            using (OcelotWidgets.Card(SectionTitle(type, cards[i]), found != null))
             {
-                ImGui.Spacing();
+                foreach (var (prop, attr) in cards[i].Fields)
+                {
+                    dirty |= RenderCardField(page.Config, type, prop, attr);
+                }
             }
         }
 
+        ImGui.PopItemWidth();
         return dirty;
+    }
+
+    private bool RenderCardField(IAutoConfig config, Type type, PropertyInfo prop, UIFieldAttribute attr)
+    {
+        ImGui.PushID(prop.Name);
+        var indent = attr.Indent * 16f;
+        if (indent > 0f)
+        {
+            ImGui.Indent(indent);
+        }
+
+        var changed = false;
+        // Catch errors here, or one broken setting blanks the rest of the page.
+        try
+        {
+            changed = DrawField(config, type, prop, attr);
+        }
+        catch (Exception ex)
+        {
+            ImGui.TextColored(Color.Red.ToRgba(), $"{prop.Name}: {(ex.InnerException ?? ex).Message}");
+        }
+
+        if (indent > 0f)
+        {
+            ImGui.Unindent(indent);
+        }
+
+        ImGui.PopID();
+        return changed;
+    }
+
+    private string Heading(Page page)
+    {
+        return page.Group == null ? string.Empty : translator.T($"config_group.{page.Group.Heading ?? page.Group.Key}.label");
+    }
+
+    private string? SectionTitle(Type type, Card card)
+    {
+        if (string.IsNullOrEmpty(card.Section))
+        {
+            return null;
+        }
+
+        var key = $"config.{Snake(type)}.sections.{card.Section}";
+        return translator.Has(key) ? translator.T(key) : card.Section;
+    }
+
+    private static string Snake(Type type)
+    {
+        return type.Name.Replace("Config", "").ToSnakeCase();
     }
 }

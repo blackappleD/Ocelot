@@ -1,6 +1,7 @@
 using System.Reflection;
 using Dalamud.Bindings.ImGui;
 using Ocelot.Services.Translation;
+using Ocelot.UI;
 
 namespace Ocelot.Extensions;
 
@@ -37,28 +38,14 @@ public static class PropertyInfoExtensions
 
     public static void Tooltip(this PropertyInfo prop, Type owner, ITranslator translator)
     {
-        // Disabled fields (Requires / DisabledWhen) need AllowWhenDisabled or hover never fires.
-        if (!ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
-        {
-            return;
-        }
-
-        bool disabledHover = !ImGui.IsItemHovered();
-        string disabledKey = prop.GetFieldTooltipDisabledKey(owner);
         string tooltipKey = prop.GetFieldTooltipKey(owner);
-
-        if (disabledHover && translator.Has(disabledKey))
-        {
-            DrawWrappedTooltip(translator.T(disabledKey));
-            return;
-        }
-
         if (!translator.Has(tooltipKey))
         {
             return;
         }
 
-        DrawWrappedTooltip(translator.T(tooltipKey));
+        string disabledKey = prop.GetFieldTooltipDisabledKey(owner);
+        OcelotUi.HelpMarker(disabled => translator.T(disabled && translator.Has(disabledKey) ? disabledKey : tooltipKey));
     }
 
     public static void DrawWrappedTooltip(string text)

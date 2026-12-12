@@ -26,7 +26,7 @@ public static class Vector3Extensions
 
     public static Vector3 GetApproachPosition(this Vector3 to, Vector3 from, float range = 3f, float angularJitter = 0f)
     {
-        // "Already there" stays a true 3D test — being directly under a tower is not arriving.
+        // 3D distance: standing right under a tower is not arriving.
         if (from.Distance(to) <= range)
         {
             return from;

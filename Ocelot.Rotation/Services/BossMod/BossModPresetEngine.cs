@@ -4,7 +4,7 @@ using Ocelot.Services.PlayerState;
 
 namespace Ocelot.Rotation.Services.BossMod;
 
-public sealed class BossModPresetEngine(IBossModIpc ipc, IPlayer player, CombatAiPresetNaming naming)
+public sealed class BossModPresetEngine(IBossModIpc ipc, IPlayer player, CombatAiPresetNaming naming, Func<DateTime>? clock = null)
 {
     private const string LegacyAiPresetName = "BOCCHI AI";
 
@@ -51,6 +51,8 @@ public sealed class BossModPresetEngine(IBossModIpc ipc, IPlayer player, CombatA
 
     private bool presetsReady;
 
+    private DateTime nextRewriteUtc;
+
     private CombatActivity activeActivity = CombatActivity.Fate;
 
     private CombatActivity? armedActivity;
@@ -84,10 +86,18 @@ public sealed class BossModPresetEngine(IBossModIpc ipc, IPlayer player, CombatA
         presetsReady = WriteOwnedPresets(player.IsMelee(), OverwriteExisting);
     }
 
+    private DateTime nextArmedCheckUtc;
+
     public void Enable(CombatActivity activity)
     {
         wantOwned = true;
 
+        if (wantActive && armedActivity == activity && presetsReady && (clock?.Invoke() ?? DateTime.UtcNow) < nextArmedCheckUtc)
+        {
+            return;
+        }
+
+        nextArmedCheckUtc = (clock?.Invoke() ?? DateTime.UtcNow).AddSeconds(1);
         bool alreadyArmed = wantActive
                             && armedActivity == activity
                             && presetsReady
@@ -135,6 +145,8 @@ public sealed class BossModPresetEngine(IBossModIpc ipc, IPlayer player, CombatA
         if (!ipc.IsAvailable)
         {
             presetsReady = false;
+            // BossMod forgets these when it reloads, so apply them again.
+            ClearAppliedMovement();
             return;
         }
 
@@ -144,7 +156,7 @@ public sealed class BossModPresetEngine(IBossModIpc ipc, IPlayer player, CombatA
         string ce = CeName();
         string mob = MobFarmName();
         bool missing = false;
-        DateTime now = DateTime.UtcNow;
+        DateTime now = (clock?.Invoke() ?? DateTime.UtcNow);
         if (now >= nextPresenceCheckUtc)
         {
             nextPresenceCheckUtc = now.AddSeconds(1);
@@ -156,13 +168,15 @@ public sealed class BossModPresetEngine(IBossModIpc ipc, IPlayer player, CombatA
                                && bakedMovement is not null
                                && bakedMovement != Movement;
 
-        if (!presetsReady || missing || jobChanged || roleChanged || movementChanged)
+        // Without this wait, a preset BossMod refuses is deleted and written again every frame.
+        if ((!presetsReady || missing || jobChanged || roleChanged || movementChanged) && now >= nextRewriteUtc)
         {
             bool wasActive = wantActive || IsAnyOwnedPresetActive();
             armedActivity = null;
             bool overwrite = OverwriteExisting
                              && (jobChanged || roleChanged || movementChanged || !presetsReady);
             presetsReady = WriteOwnedPresets(isMelee, overwrite);
+            nextRewriteUtc = presetsReady ? DateTime.MinValue : now.AddSeconds(5);
             if (presetsReady && wasActive)
             {
                 wantActive = true;
@@ -216,7 +230,12 @@ public sealed class BossModPresetEngine(IBossModIpc ipc, IPlayer player, CombatA
             return false;
         }
 
-        presetKind = kind;
+        // Don't switch presets during a running fight.
+        if (!wantOwned)
+        {
+            presetKind = kind;
+        }
+
         armedActivity = null;
         ClearAppliedMovement();
         presetsReady = WriteOwnedPresets(player.IsMelee(), overwrite: true);
@@ -485,7 +504,7 @@ public sealed class BossModPresetEngine(IBossModIpc ipc, IPlayer player, CombatA
             module.EndsWith("VeynWAR", StringComparison.Ordinal)
                 ? """
                   [
-                        { "Track": "AOE", "Option": "ForceAOE" },
+                        { "Track": "AOE", "Option": "AutoFinishCombo" },
                         { "Track": "Burst", "Option": "Spend" },
                         { "Track": "Potion", "Option": "Manual" },
                         { "Track": "FC", "Option": "Automatic" },

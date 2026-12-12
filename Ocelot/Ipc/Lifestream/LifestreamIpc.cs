@@ -30,13 +30,18 @@ public class LifestreamIpc(IDalamudPluginInterface plugin) : ILifestreamIpc
 
     public bool IsBusy()
     {
+        if (!isBusy.HasFunction)
+        {
+            return false;
+        }
+
         try
         {
             return isBusy.InvokeFunc();
         }
         catch
         {
-            // Missing/broken IPC must not look "busy" or pathing waits forever.
+            // A missing Lifestream must not look busy, or pathing waits forever.
             return false;
         }
     }

@@ -1,11 +1,8 @@
 using Dalamud.Plugin;
-using Dalamud.Plugin.Services;
 using Microsoft.Extensions.DependencyInjection;
 using Ocelot.Lifecycle;
 using Ocelot.Services;
 using Ocelot.Services.Translation;
-using System.Threading;
-using System.Threading.Tasks;
 
 namespace Ocelot;
 
@@ -26,7 +23,7 @@ public abstract class OcelotPlugin : IAsyncDalamudPlugin
         get => plugin.InternalName;
     }
 
-    protected OcelotPlugin(IDalamudPluginInterface plugin, IPluginLog logger)
+    protected OcelotPlugin(IDalamudPluginInterface plugin)
     {
         this.plugin = plugin;
     }
@@ -48,25 +45,42 @@ public abstract class OcelotPlugin : IAsyncDalamudPlugin
 
         collection.LoadDalamudServices(plugin);
         collection.LoadOcelotCore();
-        collection.AutoDiscover();
 
         Bootstrap(collection);
 
-        services = collection.Build();
-        host = services.GetRequiredService<EventManager>();
-        host.Start();
+        try
+        {
+            services = collection.Build();
+            host = services.GetRequiredService<EventManager>();
+            host.Start();
+        }
+        catch
+        {
+            ShutDown();
+            throw;
+        }
 
         return Task.CompletedTask;
     }
 
     public ValueTask DisposeAsync()
     {
-        host?.Stop();
-        host = null;
-
-        services?.Dispose();
-        services = null;
-
+        ShutDown();
         return ValueTask.CompletedTask;
+    }
+
+    // Keep the finally: without it an error while stopping left hooks and windows alive after unload.
+    private void ShutDown()
+    {
+        try
+        {
+            host?.Stop();
+        }
+        finally
+        {
+            host = null;
+            services?.Dispose();
+            services = null;
+        }
     }
 }

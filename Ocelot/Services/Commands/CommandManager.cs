@@ -3,7 +3,6 @@ using Dalamud.Game.Command;
 using Dalamud.Plugin.Services;
 using Ocelot.Extensions;
 using Ocelot.Lifecycle;
-using Ocelot.Services.Logger;
 using Ocelot.Services.Translation;
 
 namespace Ocelot.Services.Commands;
@@ -20,17 +19,14 @@ public class CommandManager : IOnStart, IDisposable
 
     private readonly static Regex ArgPattern = new(@"[\""].+?[\""]|[^ ]+", RegexOptions.Compiled);
 
-    private readonly ILogger logger;
-
     private bool firstTime = true;
 
-    public CommandManager(IEnumerable<IOcelotCommand> commands, ICommandManager manager, ITranslator translator, IChatGui chat, ILogger<CommandManager> logger)
+    public CommandManager(IEnumerable<IOcelotCommand> commands, ICommandManager manager, ITranslator translator, IChatGui chat)
     {
         this.manager = manager;
         this.commands = commands;
         this.translator = translator;
         this.chat = chat;
-        this.logger = logger;
 
         translator.TranslationsChanged += ReloadCommands;
         translator.LanguageChanged += ReloadCommands;
@@ -76,7 +72,6 @@ public class CommandManager : IOnStart, IDisposable
     private void Register(IOcelotCommand cmd)
     {
         var command = GetCommand(cmd.Command);
-        logger.Debug("Registering {c} command", command);
 
         var (helpMsg, showInHelp) = cmd.BuildHelp();
 

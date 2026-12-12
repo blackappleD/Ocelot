@@ -13,6 +13,8 @@ public class NavmeshPathfinder(
     IPlayer player
 ) : IPathfinder
 {
+    private static readonly TimeSpan PathfindTimeout = TimeSpan.FromSeconds(30);
+
     public PathfindingState GetState()
     {
         if (!nav.IsAvailable())
@@ -33,17 +35,11 @@ public class NavmeshPathfinder(
         return PathfindingState.Idle;
     }
 
-    public void PathfindAndMoveTo(PathfinderConfig config)
+    public bool PathfindAndMoveTo(PathfinderConfig config)
     {
         if (!nav.IsNavmeshReady())
         {
-            return;
-        }
-
-        // Don't stack SimpleMove requests — vnavmesh logs ERR and drops the new destination.
-        if (nav.IsPathfinding())
-        {
-            return;
+            return false;
         }
 
         if (config.TerritoryType.HasValue && config.TerritoryType.Value.RowId != client.CurrentTerritoryId)
@@ -57,21 +53,16 @@ public class NavmeshPathfinder(
             destination = nav.FindPointOnFloor(destination, config.FloorSnapExtents);
         }
 
-        if (config.DistanceThreshold > 0f)
-        {
-            nav.PathfindAndMoveCloseTo(destination, config.AllowFlying, config.DistanceThreshold);
-        }
-        else
-        {
-            nav.PathfindAndMoveTo(destination, config.AllowFlying);
-        }
+        return config.DistanceThreshold > 0f
+            ? nav.PathfindAndMoveCloseTo(destination, config.AllowFlying, config.DistanceThreshold)
+            : nav.PathfindAndMoveTo(destination, config.AllowFlying);
     }
 
     public async Task<Path> Pathfind(PathfinderConfig config)
     {
         if (!nav.IsNavmeshReady())
         {
-            return new Path([], config, this);
+            return new Path([], config);
         }
 
         Task<List<Vector3>> task;
@@ -92,9 +83,16 @@ public class NavmeshPathfinder(
             task = nav.Pathfind(start, destination, config.AllowFlying);
         }
 
-        var points = await task.ConfigureAwait(false);
-
-        return new Path(points, config, this);
+        try
+        {
+            var points = await task.WaitAsync(PathfindTimeout).ConfigureAwait(false);
+            return new Path(points, config);
+        }
+        // vnavmesh cancels a query on a mesh reload or zone change; an empty path counts as unreachable.
+        catch (Exception)
+        {
+            return new Path([], config);
+        }
     }
 
     public void FollowPath(Path path)

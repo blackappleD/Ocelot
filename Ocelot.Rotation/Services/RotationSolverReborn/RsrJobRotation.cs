@@ -23,7 +23,7 @@ public sealed class RsrJobRotation(IRotationSolverRebornIpc ipc) : IJobRotationB
     public void Enable(CombatActivity activity)
     {
         _ = activity;
-        // After Off (CE death) always re-issue Henched; RSR can no-op it while unconscious.
+        // Send Henched again after Off (died in a CE); RSR ignores it while you are unconscious.
         if (desired != RSRStateCommandType.Henched || applied != RSRStateCommandType.Henched)
         {
             applied = null;
@@ -58,7 +58,7 @@ public sealed class RsrJobRotation(IRotationSolverRebornIpc ipc) : IJobRotationB
         }
 
         DateTimeOffset now = DateTimeOffset.UtcNow;
-        if (now < nextAttemptUtc)
+        if (desired != RSRStateCommandType.Off && now < nextAttemptUtc)
         {
             return;
         }
@@ -70,7 +70,7 @@ public sealed class RsrJobRotation(IRotationSolverRebornIpc ipc) : IJobRotationB
             return;
         }
 
-        // Off is one-shot even if IPC throws (Wrath lease-cancel). Retrying reprints LeaseCancelled.
+        // Send Off only once, even if it fails; repeating it spams "LeaseCancelled" messages.
         applied = desired;
         nextAttemptUtc = DateTimeOffset.MinValue;
     }

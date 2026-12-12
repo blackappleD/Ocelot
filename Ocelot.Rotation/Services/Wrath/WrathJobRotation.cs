@@ -1,4 +1,5 @@
 using Dalamud.Plugin;
+using Ocelot.Services.Logger;
 using WrathCombo.API;
 using WrathCombo.API.Enum;
 
@@ -6,12 +7,25 @@ namespace Ocelot.Rotation.Services.Wrath;
 
 public sealed class WrathJobRotation(
     IDalamudPluginInterface pluginInterface,
-    OcelotPlugin plugin) : IJobRotationBackend, IDisposable
+    OcelotPlugin plugin,
+    ILogger<WrathJobRotation> logger) : IJobRotationBackend, IDisposable
 {
+    private const int MaxOccultRetries = 10;
+
+    private DateTime nextOccultRetryUtc;
+
+    private DateTime nextLeaseTouchUtc;
+
+    private int occultRetries;
+
+    private bool occultSynced;
+
+    private bool loggedOccultFailure;
+
     public static readonly IReadOnlySet<string> BuiltInOccultOptionsLeftOff = new HashSet<string>(StringComparer.Ordinal)
     {
         "Phantom_Chemist_OccultElixir",
-        // Wrath has no useful Phantom BLM gate for this yet — bulk-enable spam-casts Toad.
+        // Wrath can't limit this one yet; turned on, it spams Toad.
         "Phantom_BlackMage_OccultToad",
     };
 
@@ -26,6 +40,16 @@ public sealed class WrathJobRotation(
     private bool manualTargeting = true;
 
     private bool? rotationOn;
+
+    private const int MaxEnableRetries = 10;
+
+    private bool wantOn;
+
+    private CombatActivity wantedActivity;
+
+    private int enableRetries;
+
+    private DateTime nextEnableRetryUtc;
 
     private uint? trackedPhantomJobId;
 
@@ -68,7 +92,7 @@ public sealed class WrathJobRotation(
             return;
         }
 
-        // Wrath throws if configs are set before AutoRotationControlled[0] exists.
+        // Wrath throws if settings are sent before this.
         SetAutoRotationState(false);
         rotationOn = false;
         EnsureCurrentJobReady();
@@ -77,11 +101,18 @@ public sealed class WrathJobRotation(
 
     public void Enable(CombatActivity activity)
     {
-        _ = activity;
+        wantOn = true;
+        wantedActivity = activity;
 
-        // Wrath suspends leases on job change without telling us; InvalidLease re-arms below.
+        // Wrath suspends the lease on a job change without telling us.
         if (rotationOn == true && farmingDefaultsApplied && Lease.HasValue)
         {
+            if (DateTime.UtcNow < nextLeaseTouchUtc)
+            {
+                return;
+            }
+
+            nextLeaseTouchUtc = DateTime.UtcNow.AddSeconds(1);
             SetResult touch = WrathIPCWrapper.SetAutoRotationState(Lease.Value, true);
             if (touch != SetResult.InvalidLease)
             {
@@ -96,6 +127,7 @@ public sealed class WrathJobRotation(
             return;
         }
 
+        enableRetries = 0;
         rotationOn = true;
         EnsureCurrentJobReady();
         ApplyFarmingDefaults();
@@ -103,6 +135,8 @@ public sealed class WrathJobRotation(
 
     public void Disable()
     {
+        wantOn = false;
+        enableRetries = 0;
         if (rotationOn == false)
         {
             return;
@@ -112,9 +146,23 @@ public sealed class WrathJobRotation(
         rotationOn = false;
     }
 
-    // Set job-ready once in Enable/Prepare. Re-calling every tick spams Wrath if the lease dies.
+    // Don't set job-ready here: every tick it spams Wrath if the lease is lost.
     public void Refresh()
     {
+        // A failed start (Wrath not ready yet) is retried a few times instead of never.
+        if (!wantOn || rotationOn == true || enableRetries >= MaxEnableRetries || DateTime.UtcNow < nextEnableRetryUtc)
+        {
+            return;
+        }
+
+        enableRetries++;
+        nextEnableRetryUtc = DateTime.UtcNow.AddSeconds(2);
+        if (!Lease.HasValue)
+        {
+            DropDeadLease();
+        }
+
+        Enable(wantedActivity);
     }
 
     public void ClearAppliedCache() => rotationOn = null;
@@ -130,13 +178,23 @@ public sealed class WrathJobRotation(
         {
             if (trackedPhantomJobId == contentJobId)
             {
+                if (!occultSynced
+                    && contentJobId is { } same
+                    && occultRetries < MaxOccultRetries
+                    && DateTime.UtcNow >= nextOccultRetryUtc)
+                {
+                    LockOccult(Lease.Value, same);
+                }
+
                 return;
             }
 
             uint? previous = trackedPhantomJobId;
             trackedPhantomJobId = contentJobId;
+            occultRetries = 0;
+            occultSynced = contentJobId is null;
 
-            // Release the job we are leaving or the lease keeps every phantom job enabled.
+            // Release the job you are leaving, or every phantom job stays enabled.
             if (previous is { } old && old != contentJobId)
             {
                 TryReleaseOccult(Lease.Value, old);
@@ -144,13 +202,44 @@ public sealed class WrathJobRotation(
 
             if (contentJobId is { } next)
             {
-                TryLockOccultOptimal(Lease.Value, next);
+                LockOccult(Lease.Value, next);
             }
+        }
+    }
+
+    private void LockOccult(Guid leaseId, uint phantomJobId)
+    {
+        if (TryLockOccultOptimal(leaseId, phantomJobId))
+        {
+            occultSynced = true;
+            return;
+        }
+
+        occultRetries++;
+        nextOccultRetryUtc = DateTime.UtcNow.AddSeconds(5);
+        if (!loggedOccultFailure)
+        {
+            loggedOccultFailure = true;
+            logger.Warning("Wrath did not take the phantom job options for job {Job}; retrying every 5 s, up to {Max} times", phantomJobId, MaxOccultRetries);
         }
     }
 
     public void Teardown()
     {
+        bool leaseCreated;
+        lock (gate)
+        {
+            leaseCreated = lease.IsValueCreated;
+        }
+
+        // Without a lease there is nothing to switch off; reading it here would create one.
+        if (!leaseCreated)
+        {
+            wantOn = false;
+            rotationOn = null;
+            return;
+        }
+
         Disable();
         lock (gate)
         {
@@ -207,9 +296,9 @@ public sealed class WrathJobRotation(
             return;
         }
 
-        // On InvalidLease, restore Auto-Rotation on the new lease before configs (Wrath requires it).
+        // With a new lease, Auto-Rotation must be on again before settings are sent.
         if (!InvokeWithLeaseRecovery(
-                id => ApplyFarmingDefaultsTo(id),
+                ApplyFarmingDefaultsTo,
                 rearmAutoRotationAfterDrop: true))
         {
             return;
@@ -293,25 +382,28 @@ public sealed class WrathJobRotation(
         }
     }
 
-    private void TryLockOccultOptimal(Guid leaseId, uint phantomJobId)
+    private bool TryLockOccultOptimal(Guid leaseId, uint phantomJobId)
     {
         try
         {
             string? parent = WrathIPCWrapper.GetOccultParentComboName(phantomJobId);
             if (string.IsNullOrEmpty(parent))
             {
-                return;
+                return true;
             }
 
             List<string>? options = WrathIPCWrapper.GetOccultOptionNames(phantomJobId);
 
             bool bulk = IsOk(WrathIPCWrapper.SetOccultReadyForPhantomJob(leaseId, phantomJobId, enabled: true));
 
-            WrathIPCWrapper.SetComboState(leaseId, parent, comboState: true, autoState: true);
+            if (!IsAcceptable(WrathIPCWrapper.SetComboState(leaseId, parent, comboState: true, autoState: true)))
+            {
+                return false;
+            }
 
             if (options == null)
             {
-                return;
+                return true;
             }
 
             foreach (string option in options)
@@ -331,9 +423,12 @@ public sealed class WrathJobRotation(
                     WrathIPCWrapper.SetComboOptionState(leaseId, option, comboState: true);
                 }
             }
+
+            return true;
         }
         catch
         {
+            return false;
         }
     }
 }

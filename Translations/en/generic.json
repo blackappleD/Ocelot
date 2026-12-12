@@ -10,5 +10,8 @@
   "no": "No",
   "state": "Status",
   "substate": "Detail",
-  "search_settings": "Search settings..."
+  "search_settings": "Search settings...",
+  "no_settings_found": "No settings found",
+  "collapse_menu": "Collapse menu",
+  "expand_menu": "Expand menu"
 }

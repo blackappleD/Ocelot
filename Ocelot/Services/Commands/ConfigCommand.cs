@@ -1,5 +1,6 @@
 using System.Collections;
 using System.ComponentModel;
+using System.Globalization;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Text.Json.Serialization;
@@ -30,10 +31,13 @@ public class ConfigCommand : OcelotCommand, IConfigCommand
 
     private readonly ILogger logger;
 
+    private readonly IConfigSaver saver;
+
     public ConfigCommand(
         IConfigWindow window,
         IChatGui chat,
         ILogger<ConfigCommand> logger,
+        IConfigSaver saver,
         IEnumerable<IPluginConfiguration> pluginConfigurations,
         ITranslator<ConfigCommand> translator
     ) : base(translator)
@@ -41,6 +45,7 @@ public class ConfigCommand : OcelotCommand, IConfigCommand
         this.window = window;
         this.chat = chat;
         this.logger = logger;
+        this.saver = saver;
         Command = "config";
         Aliases = ["cfg", "c"];
 
@@ -53,8 +58,6 @@ public class ConfigCommand : OcelotCommand, IConfigCommand
 
             BuildIndex(config, config, "", new Stack<PropertyInfo>(),
                 new HashSet<object>(ReferenceEqualityComparer.Instance));
-
-            logger.Debug($"Config: added root '{config.GetType().Name}' with {index.Count} total keys.");
         }
     }
 
@@ -158,6 +161,12 @@ public class ConfigCommand : OcelotCommand, IConfigCommand
 
             if (IsLeaf(leafType))
             {
+                // Skip read-only values; "set" can't change them.
+                if (!p.CanWrite)
+                {
+                    continue;
+                }
+
                 var chain = path.Reverse().Append(p).ToArray();
                 index[fullPrefix] = new Accessor(root, chain);
             }
@@ -224,7 +233,7 @@ public class ConfigCommand : OcelotCommand, IConfigCommand
         }
 
         var v = acc.GetValue();
-        chat.Print($"{acc.DisplayPath} = {v}");
+        chat.Print($"{rawKey} = {v}");
     }
 
     private void DoSet(string rawKey, string rawValue)
@@ -234,6 +243,12 @@ public class ConfigCommand : OcelotCommand, IConfigCommand
             chat.PrintError($"Unknown key: {rawKey}");
             SuggestClosest(rawKey);
             return;
+        }
+
+        // Quotes arrive as typed, so "" is the only way to clear a text setting.
+        if (rawValue is "\"\"" or "''")
+        {
+            rawValue = string.Empty;
         }
 
         try
@@ -248,7 +263,8 @@ public class ConfigCommand : OcelotCommand, IConfigCommand
             }
 
             acc.SetValue(converted);
-            chat.Print($"Set {acc.DisplayPath} = {acc.GetValue()}");
+            saver.Save();
+            chat.Print($"Set {rawKey} = {acc.GetValue()}");
         }
         catch (Exception ex)
         {
@@ -311,41 +327,43 @@ public class ConfigCommand : OcelotCommand, IConfigCommand
 
         if (t.IsEnum)
         {
-            if (Enum.TryParse(t, value, true, out var e))
+            // TryParse also accepts any number, so check that the value exists.
+            if (Enum.TryParse(t, value, true, out var e) && Enum.IsDefined(t, e!))
             {
-                return e;
+                return e!;
             }
 
             var names = string.Join(", ", Enum.GetNames(t));
             throw new ArgumentException($"Expected one of: {names}");
         }
 
-        if (t == typeof(int) && int.TryParse(value, out var i))
+        var inv = CultureInfo.InvariantCulture;
+        if (t == typeof(int) && int.TryParse(value, NumberStyles.Integer, inv, out var i))
         {
             return i;
         }
 
-        if (t == typeof(long) && long.TryParse(value, out var l))
+        if (t == typeof(long) && long.TryParse(value, NumberStyles.Integer, inv, out var l))
         {
             return l;
         }
 
-        if (t == typeof(float) && float.TryParse(value, out var f))
+        if (t == typeof(float) && float.TryParse(value, NumberStyles.Float, inv, out var f) && float.IsFinite(f))
         {
             return f;
         }
 
-        if (t == typeof(double) && double.TryParse(value, out var d))
+        if (t == typeof(double) && double.TryParse(value, NumberStyles.Float, inv, out var d) && double.IsFinite(d))
         {
             return d;
         }
 
-        if (t == typeof(decimal) && decimal.TryParse(value, out var m))
+        if (t == typeof(decimal) && decimal.TryParse(value, NumberStyles.Float, inv, out var m))
         {
             return m;
         }
 
-        return Convert.ChangeType(value, t);
+        return Convert.ChangeType(value, t, inv);
     }
 
     private static string? ValidateAgainstAttributes(PropertyInfo p, object value)
@@ -355,6 +373,19 @@ public class ConfigCommand : OcelotCommand, IConfigCommand
             if ((Nullable.GetUnderlyingType(p.PropertyType) ?? p.PropertyType) != typeof(bool))
             {
                 return $"[{nameof(CheckboxAttribute)}] requires a bool.";
+            }
+        }
+
+        if (p.GetCustomAttribute<FloatRangeAttribute>() is { } floatRange && value is float f)
+        {
+            if (f < floatRange.Min)
+            {
+                return $"{p.Name.ToSnakeCase()} must be ≥ {floatRange.Min.ToString(CultureInfo.InvariantCulture)}.";
+            }
+
+            if (f > floatRange.Max)
+            {
+                return $"{p.Name.ToSnakeCase()} must be ≤ {floatRange.Max.ToString(CultureInfo.InvariantCulture)}.";
             }
         }
 
@@ -399,11 +430,6 @@ public class ConfigCommand : OcelotCommand, IConfigCommand
         public PropertyInfo Leaf
         {
             get => chain[^1];
-        }
-
-        public string DisplayPath
-        {
-            get => string.Join(".", chain.Select(s => s.Name.ToSnakeCase()));
         }
 
         public object? GetValue()

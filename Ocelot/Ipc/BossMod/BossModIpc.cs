@@ -124,7 +124,7 @@ public class BossModIpc(IDalamudPluginInterface plugin) : IBossModIpc
 
     public bool Activate(string name)
     {
-        // Prefer Activate; some BossMod builds return false without enabling AI (#182).
+        // Try Activate first; some BossMod builds return false without turning the AI on.
         try
         {
             if (activate.HasFunction && activate.InvokeFunc(name))

@@ -28,13 +28,10 @@ for mod in "${!PROJECTS[@]}"; do
   pkgid=$(dotnet msbuild "$csproj" -nologo -getProperty:PackageId 2>/dev/null | tail -n 1 || true)
   [[ -z "$pkgid" ]] && pkgid=$(basename "$csproj" .csproj)
 
-  # Lowercase safely
   pkgid_lower=$(echo "$pkgid" | tr '[:upper:]' '[:lower:]')
 
-  # Build URL
   url="$NUGET_INDEX/$pkgid_lower/index.json"
 
-  # Query NuGet
   json=$(curl -fsS "$url" 2>/dev/null || true)
 
   if [[ -z "$json" ]]; then

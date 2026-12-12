@@ -1,5 +1,3 @@
-using System.Threading;
-
 namespace Ocelot.Actions;
 
 public static class ActionCastScope

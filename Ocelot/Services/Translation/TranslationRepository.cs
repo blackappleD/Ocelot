@@ -43,7 +43,13 @@ public sealed class TranslationRepository(IDalamudPluginInterface plugin, ILogge
             throw new ArgumentNullException(nameof(language));
         }
 
-        loadedDirectories.Add((directory, language));
+        lock (gate)
+        {
+            if (!loadedDirectories.Contains((directory, language)))
+            {
+                loadedDirectories.Add((directory, language));
+            }
+        }
 
         directory = Path.Combine(plugin.AssemblyLocation.DirectoryName!, directory);
 
@@ -71,12 +77,22 @@ public sealed class TranslationRepository(IDalamudPluginInterface plugin, ILogge
                 .Select(p => (p, p.Replace(langFolder, "").Replace("/", ".").Replace("\\", ".").Substring(1)))
                 .ToList();
 
-            logger.Debug("Loading {Count} translation files for {Language}", files.Count, lang);
-
             foreach (var file in files)
             {
-                using var fs = File.OpenRead(file.p);
-                using var doc = JsonDocument.Parse(fs, new JsonDocumentOptions { AllowTrailingCommas = true });
+                // One broken file must not stop the language from loading, or it is retried every frame.
+                JsonDocument doc;
+                try
+                {
+                    using var fs = File.OpenRead(file.p);
+                    doc = JsonDocument.Parse(fs, new JsonDocumentOptions { AllowTrailingCommas = true });
+                }
+                catch (Exception ex)
+                {
+                    logger.Error(ex, "Could not read translation file {File}; its texts show as key names", file.p);
+                    continue;
+                }
+
+                using var _ = doc;
 
                 var prefix = Path.GetFileNameWithoutExtension(file.Item2);
                 if (prefix.StartsWith("ocelot."))
@@ -182,12 +198,18 @@ public sealed class TranslationRepository(IDalamudPluginInterface plugin, ILogge
         TranslationsChanged?.Invoke();
     }
 
+    // English first, then the chosen language, so a missing text shows in English.
     private static IEnumerable<string> BuildFallbackChain(string language)
     {
         var parts = language.Split('-', StringSplitOptions.RemoveEmptyEntries);
         if (parts.Length == 0)
         {
             yield break;
+        }
+
+        if (!string.Equals(parts[0], "en", StringComparison.OrdinalIgnoreCase))
+        {
+            yield return "en";
         }
 
         for (var i = 1; i <= parts.Length; i++)

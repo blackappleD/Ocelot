@@ -7,6 +7,8 @@ public class PictomancyProvider : IPictomancyProvider, IOnPreRender, IOnPostRend
 {
     private PctDrawList? current;
 
+    private bool failed;
+
     public bool HasDrawList
     {
         get => current is not null;
@@ -32,13 +34,26 @@ public class PictomancyProvider : IPictomancyProvider, IOnPreRender, IOnPostRend
             }
             catch
             {
-                /* ignore */
             }
 
             current = null;
         }
 
-        current = PctService.Draw();
+        if (failed)
+        {
+            return;
+        }
+
+        // After a failed start (for example a game patch) don't call it again.
+        try
+        {
+            current = PctService.Draw();
+        }
+        catch
+        {
+            failed = true;
+            throw;
+        }
     }
 
     public void PostRender()

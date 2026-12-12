@@ -11,8 +11,7 @@ public class ECommonsInitProvider : IECommonsInitProvider
 {
     public Module[] GetModules()
     {
-        // Avoid Module.All — VfxTracking/ObjectLife/SplatoonAPI install Reloaded hooks we don't use
-        // and exhaust trampoline space after repeated AutomaticReloading (MemoryBuffer errors).
+        // Not Module.All: its unused hooks run out of space after repeated reloads.
         return [Module.ObjectFunctions];
     }
 }

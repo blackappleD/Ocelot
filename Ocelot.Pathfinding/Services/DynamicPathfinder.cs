@@ -16,10 +16,13 @@ public class DynamicPathfinder(
 
     private IPathfinder? current;
 
+
     public void OnStart()
     {
         PreUpdate();
     }
+
+    public UpdateLimit UpdateLimit => new() { Mode = UpdateLimitMode.Milliseconds, Limit = 1000 };
 
     public void PreUpdate()
     {
@@ -53,14 +56,14 @@ public class DynamicPathfinder(
     }
 
 
-    public void PathfindAndMoveTo(PathfinderConfig config)
+    public bool PathfindAndMoveTo(PathfinderConfig config)
     {
-        current?.PathfindAndMoveTo(config);
+        return current?.PathfindAndMoveTo(config) ?? false;
     }
 
     public Task<Path> Pathfind(PathfinderConfig config)
     {
-        return current == null ? Task.FromResult(Path.Blank(this)) : current.Pathfind(config);
+        return current == null ? Task.FromResult(Path.Blank()) : current.Pathfind(config);
     }
 
     public void FollowPath(Path path)

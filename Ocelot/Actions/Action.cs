@@ -19,7 +19,8 @@ public unsafe class Action(ActionType type, uint id)
 
     public bool CanCast()
     {
-        return GetRecastTime() <= 0f && ActionManager.Instance()->GetActionStatus(Type, Id) <= 0f;
+        // Don't also check the recast timer: it reads "not ready" while charges are left.
+        return ActionManager.Instance()->GetActionStatus(Type, Id) == 0;
     }
 
     public bool Cast() => Cast(0xE0000000);
