@@ -10,8 +10,8 @@
       },
       "ECommons": {
         "type": "Transitive",
-        "resolved": "3.2.1.26",
-        "contentHash": "llUY80afPoU11VXKwAKhiAByFHSiiF5OD2BdIeYsHuCz+FRJoku39zga0br7THGY8PzhfH3hVOx8zdFW8d8iEA=="
+        "resolved": "3.2.1.30",
+        "contentHash": "ZtTw5M0iZafys+bHMT2x1MVOCPZNt5Q3xN9cD2SaLVagaEUge4HEvpA/fK9m4ByJoLg402U7fOEPlfIkb9cZ8Q=="
       },
       "Microsoft.Extensions.DependencyInjection": {
         "type": "Transitive",
@@ -29,7 +29,7 @@
       "FFXIVOcelot": {
         "type": "Project",
         "dependencies": {
-          "ECommons": "[3.2.1.26, )",
+          "ECommons": "[3.2.1.30, )",
           "Microsoft.Extensions.DependencyInjection": "[10.0.7, )"
         }
       }

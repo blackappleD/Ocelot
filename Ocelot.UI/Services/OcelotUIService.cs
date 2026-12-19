@@ -5,8 +5,8 @@ namespace Ocelot.UI.Services;
 
 public partial class OcelotUIService(IBrandingService branding) : IUIService
 {
-    private uint ColorToImGui(Color? color, Color? fallback = null)
+    private uint ColorToImGui(Color? color)
     {
-        return (color ?? fallback ?? branding.Text).ToRgba();
+        return (color ?? branding.Text).ToRgba();
     }
 }

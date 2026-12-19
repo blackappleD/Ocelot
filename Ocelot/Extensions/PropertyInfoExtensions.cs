@@ -1,7 +1,7 @@
 using System.Reflection;
 using Dalamud.Bindings.ImGui;
+using Genesis;
 using Ocelot.Services.Translation;
-using Ocelot.UI;
 
 namespace Ocelot.Extensions;
 
@@ -36,17 +36,17 @@ public static class PropertyInfoExtensions
         return translator.T(key);
     }
 
-    public static void Tooltip(this PropertyInfo prop, Type owner, ITranslator translator)
-    {
-        string tooltipKey = prop.GetFieldTooltipKey(owner);
-        if (!translator.Has(tooltipKey))
-        {
-            return;
-        }
+    public static string? Help(this PropertyInfo prop, Type owner, ITranslator translator) =>
+        TextOrNull(prop.GetFieldTooltipKey(owner), translator);
 
-        string disabledKey = prop.GetFieldTooltipDisabledKey(owner);
-        OcelotUi.HelpMarker(disabled => translator.T(disabled && translator.Has(disabledKey) ? disabledKey : tooltipKey));
-    }
+    public static string? DisabledHelp(this PropertyInfo prop, Type owner, ITranslator translator) =>
+        TextOrNull(prop.GetFieldTooltipDisabledKey(owner), translator);
+
+    public static void Tooltip(this PropertyInfo prop, Type owner, ITranslator translator) =>
+        Widgets.HelpMarker(prop.Help(owner, translator), prop.DisabledHelp(owner, translator));
+
+    private static string? TextOrNull(string key, ITranslator translator) =>
+        translator.Has(key) ? translator.T(key) : null;
 
     public static void DrawWrappedTooltip(string text)
     {

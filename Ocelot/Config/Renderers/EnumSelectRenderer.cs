@@ -1,10 +1,10 @@
 ﻿using System.Reflection;
 using Dalamud.Bindings.ImGui;
+using Genesis;
 using Ocelot.Config.Fields;
 using Ocelot.Config.Renderers.Enum;
 using Ocelot.Extensions;
 using Ocelot.Services.Translation;
-using Ocelot.UI;
 
 namespace Ocelot.Config.Renderers;
 
@@ -54,24 +54,30 @@ public class EnumSelectRenderer<TEnum, TDisplay, TFilter>(TDisplay display, TFil
 
         var label = prop.Label(owner, translator);
 
-        OcelotUi.PushFieldStyle();
-        try
-        {
-            var changed = ImGui.Combo(label, ref index, cache.Labels, cache.Labels.Length);
-
-            prop.Tooltip(owner, translator);
-
-            if (changed)
+        var picked = index;
+        Widgets.ComboRow(
+            label,
+            cache.Labels.ElementAtOrDefault(index) ?? string.Empty,
+            () =>
             {
-                var selectedKey = cache.Keys[index];
-                prop.SetValue(target, selectedKey);
-            }
+                for (var i = 0; i < cache.Labels.Length; i++)
+                {
+                    if (ImGui.Selectable(cache.Labels[i], i == index))
+                    {
+                        picked = i;
+                    }
+                }
+            },
+            prop.Help(owner, translator),
+            prop.DisabledHelp(owner, translator));
+        var changed = picked != index;
 
-            return changed;
-        }
-        finally
+        if (changed)
         {
-            OcelotUi.PopFieldStyle();
+            var selectedKey = cache.Keys[picked];
+            prop.SetValue(target, selectedKey);
         }
+
+        return changed;
     }
 }

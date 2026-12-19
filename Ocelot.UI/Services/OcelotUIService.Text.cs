@@ -1,4 +1,5 @@
 ﻿using Dalamud.Bindings.ImGui;
+using Genesis;
 using Ocelot.Graphics;
 
 namespace Ocelot.UI.Services;
@@ -17,7 +18,7 @@ public partial class OcelotUIService
 
     public void LabelledValue(string label, string value, Color? labelColor = null, Color? valueColor = null)
     {
-        ImGui.TextColored(ColorToImGui(labelColor, branding.DalamudYellow), $"{label}:");
+        ImGui.TextColored(labelColor?.ToRgba() ?? ImGui.ColorConvertFloat4ToU32(Theme.Colors.Accent.Heading), $"{label}:");
         ImGui.SameLine();
         ImGui.TextColored(ColorToImGui(valueColor), value);
     }

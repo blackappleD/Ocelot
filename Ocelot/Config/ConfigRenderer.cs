@@ -1,3 +1,4 @@
+using System.Numerics;
 using System.Reflection;
 using Dalamud.Bindings.ImGui;
 using Dalamud.Interface;
@@ -5,6 +6,7 @@ using Dalamud.Interface.Textures.TextureWraps;
 using Dalamud.Interface.Utility.Raii;
 using Dalamud.Plugin;
 using Dalamud.Plugin.Services;
+using Genesis;
 using Microsoft.Extensions.DependencyInjection;
 using Ocelot.Config.Fields;
 using Ocelot.Config.Renderers;
@@ -215,7 +217,9 @@ public class ConfigRenderer : IConfigRenderer
 
         var shown = pages.First(p => p.Id == current);
         var version = $"v{plugin.Manifest.AssemblyVersion}";
-        using (var page = OcelotWidgets.Page("config", shown.Config.Label(translator), version))
+        var descriptionKey = shown.Config.GetTooltipKey();
+        var description = translator.Has(descriptionKey) ? translator.T(descriptionKey) : null;
+        using (var page = OcelotWidgets.Page("config", shown.Config.Label(translator), description, shown.Group?.Icon ?? FontAwesomeIcon.Cog, version))
         {
             if (page.Visible)
             {
@@ -289,22 +293,6 @@ public class ConfigRenderer : IConfigRenderer
         var cards = GetCards(type);
         var found = matches?.GetValueOrDefault(page.Id).Cards;
 
-        var descriptionKey = page.Config.GetTooltipKey();
-        if (found == null && translator.Has(descriptionKey))
-        {
-            OcelotWidgets.PageText(translator.T(descriptionKey));
-        }
-
-        // Long labels are cut off at ImGui's default control width.
-        var available = ImGui.GetContentRegionAvail().X;
-        var labelWidth = cards.SelectMany(c => c.Fields)
-            .Where(f => f.Attr is not CheckboxAttribute)
-            .Select(f => ImGui.CalcTextSize(f.Prop.Label(type, translator)).X + (f.Attr.Indent * 16f))
-            .DefaultIfEmpty(0f)
-            .Max();
-        var room = available - labelWidth - ImGui.GetStyle().ItemInnerSpacing.X - OcelotUi.HelpMarkerWidth;
-        ImGui.PushItemWidth(Math.Clamp(room, available * 0.3f, available * 0.5f));
-
         var dirty = false;
         for (var i = 0; i < cards.Count; i++)
         {
@@ -313,7 +301,7 @@ public class ConfigRenderer : IConfigRenderer
                 continue;
             }
 
-            using (OcelotWidgets.Card(SectionTitle(type, cards[i]), found != null))
+            using (Widgets.Card(SectionTitle(type, cards[i]), found != null))
             {
                 foreach (var (prop, attr) in cards[i].Fields)
                 {
@@ -322,7 +310,6 @@ public class ConfigRenderer : IConfigRenderer
             }
         }
 
-        ImGui.PopItemWidth();
         return dirty;
     }
 
@@ -330,6 +317,7 @@ public class ConfigRenderer : IConfigRenderer
     {
         ImGui.PushID(prop.Name);
         var indent = attr.Indent * 16f;
+        var top = ImGui.GetCursorScreenPos();
         if (indent > 0f)
         {
             ImGui.Indent(indent);
@@ -349,6 +337,15 @@ public class ConfigRenderer : IConfigRenderer
         if (indent > 0f)
         {
             ImGui.Unindent(indent);
+            var bottom = ImGui.GetCursorScreenPos().Y - ImGui.GetStyle().ItemSpacing.Y;
+            if (bottom > top.Y)
+            {
+                ImGui.GetWindowDrawList().AddLine(
+                    top with { X = top.X + (indent * 0.4f) },
+                    new Vector2(top.X + (indent * 0.4f), bottom),
+                    ImGui.GetColorU32(Theme.Colors.Control),
+                    2f);
+            }
         }
 
         ImGui.PopID();

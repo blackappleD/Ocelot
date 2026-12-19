@@ -3,7 +3,8 @@
         <PackageId>FFXIVOcelot</PackageId>
     </PropertyGroup>
     <ItemGroup>
-        <PackageReference Include="ECommons" Version="3.2.1.26" />
+        <Compile Include="..\Genesis\*.cs" LinkBase="Genesis" />
+        <PackageReference Include="ECommons" Version="3.2.1.30" />
         <PackageReference Include="Microsoft.Extensions.DependencyInjection" Version="10.0.7" />
     </ItemGroup>
 </Project>
